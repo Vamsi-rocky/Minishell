@@ -1,0 +1,205 @@
+#include "header.h"
+
+char cmd[100];
+
+char *builtins[] = {"echo", "printf", "read", "cd", "pwd", "pushd", "popd", "dirs", "let", "eval",
+						"set", "unset", "export", "declare", "typeset", "readonly", "getopts", "source",
+						"exit", "exec", "shopt", "caller", "true", "type", "hash", "bind", "help","jobs", "fg","bg", NULL};
+
+//char *ext_cmd[152];
+extern Slist *head;
+int status;
+
+char *get_command(char *input_string) //
+{
+	int i = 0, j = 0;
+    while(input_string[i] == ' ')
+    {
+        i++;
+    }
+
+    while (input_string[i] != '\0' && input_string[i] != ' ' && input_string[i] != '\n')
+	{
+        cmd[j++] = input_string[i++];
+	}
+
+    cmd[j] = '\0';
+    return cmd;
+}
+int check_command_type(char *cmmd)
+{
+	int i = 0;
+	while(builtins[i] != NULL)
+	{
+		if(strcmp(builtins[i], cmmd) == 0)
+		{
+			return BUILTIN;
+		}
+		i++;
+	}
+	int j=0;
+	while(ext_cmd[j] != NULL)
+	{
+		if(strcmp(ext_cmd[j], cmmd) == 0)
+		{
+			return EXTERNAL;
+		}
+		j++;
+	}
+	return NO_COMMAND;
+}
+void extract_external_commands(char **external_commands)
+{
+	FILE *fptr = fopen("ext_cmd.txt", "r");
+	if(fptr == NULL)
+	{
+		return ;
+	}
+	char temp[50];
+	int i = 0;
+	while(i < 152 && fscanf(fptr, "%50s", temp) == 1)
+	{
+		external_commands[i] = malloc(strlen(temp) + 1);
+		strcpy(external_commands[i], temp);
+		i++;
+	}
+	external_commands[i] = NULL;   
+}
+void execute_internal_commands(char *input_string)
+{
+    Slist Sig;
+    char buff[100];
+	if(strncmp(input_string, "exit",4) == 0)
+	{
+		exit(0);
+	}
+	else if(strcmp(input_string, "pwd") == 0)
+	{
+		getcwd(buff, 100);
+		printf("%s\n", buff);
+	}
+	else if(strncmp(input_string, "cd", 2) == 0)
+	{
+		//getcwd(buff, 100);
+        //printf("%s\n", buff);
+		chdir(input_string + 3);
+		getcwd(buff, 100);
+        //printf("%s\n", buff);
+
+	}
+    else if(strcmp(input_string, "echo $$") == 0)
+    {
+        printf("%d", getpid());
+    }
+    else if(strcmp(input_string, "echo $?") == 0)
+    {
+        if(WIFEXITED(status))
+        {
+            printf("%d", WEXITSTATUS(status));
+        }
+        else
+        {
+            printf("%d", WEXITSTATUS(status));
+        }
+    }
+    else if(strcmp(input_string, "echo $SHELL") == 0)
+    {
+        printf("%s", getenv("SHELL"));
+    }
+    else if(strcmp(input_string, "jobs") == 0)
+    {
+        print_list(head);
+    }
+    else if(strcmp(input_string, "fg") == 0)
+    {
+        if (head != NULL) 
+        {
+            kill(Sig.pid, SIGCONT);
+            waitpid(Sig.pid, &status, WUNTRACED);
+            sl_delete_first(&head);
+        }
+        
+    }
+    else if(strcmp(input_string, "bg") == 0)
+    {
+        signal(SIGCHLD, signal_handler);
+        kill(Sig.pid, SIGCONT);
+        if (sl_delete_first(&head))
+        {
+            //printf("INFO : Delete first Failure\n List is empty\n");
+        }
+
+    }
+}
+void execute_external_commands(char *input_string)
+{
+    char *argv[10];
+    int i = 0;
+    char *token = strtok(input_string, " ");
+    while (token != NULL)
+    {
+        argv[i++] = token;
+        token = strtok(NULL, " ");
+    }
+    argv[i] = NULL;
+    int j = 0;
+    int pipe_flag = 0;
+    while(argv[j] != NULL)
+    {
+        if(strcmp(argv[j++], "|") == '\0')
+        {
+            pipe_flag = 1;
+            break;
+        }
+    }
+    if(pipe_flag == 0)
+    {
+        execvp(argv[0], argv);
+    }
+    else
+    {
+        int i = 0, cmd[8];
+        int count = 1;
+        int pipe_count = 0;
+        cmd[0] = 0;
+        while(argv[i] != NULL)
+        {
+            if(strcmp(argv[i], "|") == 0)
+            {
+                argv[i] = NULL;  
+                cmd[count++] = i+1;
+                pipe_count++;
+            }
+            i++;
+        }
+        int pipefd[2], status;
+        for(i=0;i<=pipe_count;i++)
+        {
+            if(i != pipe_count)
+            {
+                pipe(pipefd);
+            }
+            int pid = fork();
+            if(pid > 0)
+            {
+                if(i != pipe_count)
+                {
+                    dup2(pipefd[0], 0);
+                    close(pipefd[0]);
+                    close(pipefd[1]);
+                }
+                waitpid(pid, &status, 0);
+
+            }
+            else if(pid == 0)
+            {
+                if(i != pipe_count)
+                {
+                    dup2(pipefd[1], 1);
+                    close(pipefd[0]);
+                }
+                execvp(argv[cmd[i]], argv + cmd[i]);
+            }
+        }
+    }     
+}
